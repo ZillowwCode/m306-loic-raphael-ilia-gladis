@@ -78,12 +78,9 @@ export default function RegisterPage() {
     setLoading(true);
     setError("");
 
-    const { error: err } = await supabase.auth.signUp({
+    const { data, error: err } = await supabase.auth.signUp({
       email,
       password,
-      options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback`,
-      },
     });
 
     if (err) {
@@ -92,6 +89,12 @@ export default function RegisterPage() {
           ? "Cet email est déjà utilisé"
           : err.message
       );
+      setLoading(false);
+      return;
+    }
+
+    if (!data.session) {
+      setError("Impossible de créer la session. Réessayez.");
       setLoading(false);
       return;
     }
@@ -106,33 +109,57 @@ export default function RegisterPage() {
 
   const handleFinish = async () => {
     setLoading(true);
+    setError("");
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return;
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-    await supabase
-      .from("profiles")
-      .update({
-        full_name: fullName || null,
-        avatar_url: avatarUrl || null,
-        building_name: buildingName || "Ma Maison",
-        onboarding_completed: true,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", user.id);
+      if (!user) {
+        setError("Session expirée. Veuillez vous reconnecter.");
+        setLoading(false);
+        return;
+      }
 
-    if (importDefaults) {
-      await supabase.rpc("copy_default_rooms", { p_user_id: user.id });
+      const { error: profileErr } = await supabase
+        .from("profiles")
+        .update({
+          full_name: fullName || null,
+          avatar_url: avatarUrl || null,
+          building_name: buildingName || "Ma Maison",
+          onboarding_completed: true,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", user.id);
+
+      if (profileErr) {
+        console.error("Profile update error:", profileErr);
+        setError("Erreur lors de la mise à jour du profil.");
+        setLoading(false);
+        return;
+      }
+
+      if (importDefaults) {
+        const { error: rpcErr } = await supabase.rpc("copy_default_rooms", {
+          p_user_id: user.id,
+        });
+        if (rpcErr) {
+          console.error("copy_default_rooms error:", rpcErr);
+        }
+      }
+
+      setLoading(false);
+      setStep("done");
+      setTimeout(() => {
+        router.push("/app");
+        router.refresh();
+      }, 2000);
+    } catch (e) {
+      console.error("handleFinish error:", e);
+      setError("Une erreur est survenue. Réessayez.");
+      setLoading(false);
     }
-
-    setLoading(false);
-    setStep("done");
-    setTimeout(() => {
-      router.push("/app");
-      router.refresh();
-    }, 2000);
   };
 
   const stepVariants = {
@@ -380,6 +407,16 @@ export default function RegisterPage() {
           )}
         </button>
       </div>
+
+      {error && (
+        <motion.p
+          className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+          initial={{ opacity: 0, y: -5 }}
+          animate={{ opacity: 1, y: 0 }}
+        >
+          {error}
+        </motion.p>
+      )}
 
       <div className="flex gap-3 pt-2">
         <button
